@@ -1,0 +1,64 @@
+﻿name: Build Reborn (armv7)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-unknown-linux-gnueabihf
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+
+      - name: Enable armhf multiarch and install native deps (best effort)
+        run: |
+          sudo dpkg --add-architecture armhf
+          sudo apt-get update
+          sudo apt-get install -y pkg-config clang \
+            libdbus-1-dev:armhf \
+            libdrm-dev:armhf \
+            libgbm-dev:armhf \
+            libegl1-mesa-dev:armhf \
+            libgles2-mesa-dev:armhf \
+            libasound2-dev:armhf \
+            libsqlite3-dev:armhf \
+            libavcodec-dev:armhf \
+            libavformat-dev:armhf \
+            libavutil-dev:armhf \
+            libswresample-dev:armhf \
+            libswscale-dev:armhf || true
+
+      - name: Build reborn (armv7)
+        env:
+          PKG_CONFIG_ALLOW_CROSS: "1"
+          PKG_CONFIG_PATH: "/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig"
+          PKG_CONFIG_LIBDIR: "/usr/lib/arm-linux-gnueabihf/pkgconfig"
+        run: |
+          cargo zigbuild --release --target armv7-unknown-linux-gnueabihf -p reborn
+
+      - name: Package app folder
+        run: |
+          mkdir -p dist/reborn-ai
+          cp target/armv7-unknown-linux-gnueabihf/release/reborn dist/reborn-ai/reborn
+          cat > dist/reborn-ai/manifest.json <<'JSON'
+          { "schema": 1, "id": "reborn-ai", "name": "Reborn AI", "version": "1", "api": 1, "role": "home", "exec": "reborn" }
+          JSON
+          cd dist && zip -r reborn-ai-app.zip reborn-ai
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reborn-ai-app
+          path: dist/reborn-ai-app.zip
