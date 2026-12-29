@@ -351,11 +351,11 @@ impl Ui {
                 if !self.assistant.has_key {
                     self.flash("Set a Gemini API key first");
                     self.keyboard = Some(keyboard::Keyboard::new(keyboard::Purpose::GeminiKey, ""));
-                    return Effect::None;
+                    return Some(Effect::None);
                 }
                 if self.assistant.busy {
                     self.flash("Assistant is already thinking");
-                    return Effect::None;
+                    return Some(Effect::None);
                 }
                 self.keyboard = Some(keyboard::Keyboard::new(keyboard::Purpose::AssistantAsk, ""));
                 Effect::None
