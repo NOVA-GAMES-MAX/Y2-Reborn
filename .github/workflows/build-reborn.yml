@@ -83,8 +83,18 @@ jobs:
             libavformat libavcodec libavutil libavfilter \
             libswresample libswscale
 
+      - name: Build gettid stub (zig 0.13 arm libc lacks gettid)
+        run: |
+          cat > gettid_stub.c <<'EOF'
+          #include <sys/syscall.h>
+          #include <unistd.h>
+          pid_t gettid(void) { return (pid_t)syscall(SYS_gettid); }
+          EOF
+          zig cc -target armv7-linux-gnueabihf -Os -c gettid_stub.c -o gettid_stub.o
+
       - name: Build reborn (armv7)
         env:
+          RUSTFLAGS: "-C link-arg=${{ github.workspace }}/gettid_stub.o"
           PKG_CONFIG_ALLOW_CROSS: "1"
           PKG_CONFIG_PATH: "/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig"
           PKG_CONFIG_LIBDIR: "/usr/lib/arm-linux-gnueabihf/pkgconfig"
