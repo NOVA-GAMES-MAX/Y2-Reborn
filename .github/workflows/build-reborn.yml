@@ -90,7 +90,7 @@ jobs:
           #include <unistd.h>
           pid_t gettid(void) { return (pid_t)syscall(SYS_gettid); }
           EOF
-          zig cc -target armv7a-linux-gnueabihf -Os -c gettid_stub.c -o gettid_stub.o
+          zig cc -target arm-linux-gnueabihf -Os -c gettid_stub.c -o gettid_stub.o
 
       - name: Build reborn (armv7)
         env:
