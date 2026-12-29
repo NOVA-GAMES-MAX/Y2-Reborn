@@ -6,6 +6,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -24,26 +25,62 @@ jobs:
         with:
           tool: cargo-zigbuild
 
-      - name: Enable armhf multiarch and install native deps (best effort)
+      - name: Enable armhf multiarch and install native deps
         run: |
           sudo dpkg --add-architecture armhf
-          sudo sed -i 's/^deb /deb [arch=amd64] /g' /etc/apt/sources.list
-          sudo sed -i 's/^deb mirror/deb [arch=amd64] mirror/g' /etc/apt/apt-mirrors.txt || true
-          printf "deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble main universe multiverse restricted\ndeb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-updates main universe multiverse restricted\ndeb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports noble-security main universe multiverse restricted\n" | sudo tee /etc/apt/sources.list.d/armhf-ports.list
+          # Restrict the default Ubuntu (deb822) sources to amd64: armhf
+          # packages only live on ports.ubuntu.com, and apt otherwise
+          # tries the amd64 mirrors for armhf and 404s.
+          sudo python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path("/etc/apt/sources.list.d/ubuntu.sources")
+          if p.exists():
+              t = p.read_text()
+              if "Architectures:" not in t:
+                  t = re.sub(r"(?m)^Signed-By:", "Architectures: amd64\nSigned-By:", t)
+                  p.write_text(t)
+          PY
+          if [ -f /etc/apt/sources.list ]; then
+            sudo sed -i 's/^deb /deb [arch=amd64] /g' /etc/apt/sources.list || true
+          fi
+          sudo tee /etc/apt/sources.list.d/armhf-ports.sources >/dev/null <<'EOF'
+          Types: deb
+          URIs: http://ports.ubuntu.com/ubuntu-ports
+          Suites: noble noble-updates noble-security noble-backports
+          Components: main universe multiverse restricted
+          Architectures: armhf
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          sudo rm -f /etc/apt/sources.list.d/armhf-ports.list
           sudo apt-get update
-          sudo apt-get install -y pkg-config clang \
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang \
             libdbus-1-dev:armhf \
             libdrm-dev:armhf \
             libgbm-dev:armhf \
             libegl1-mesa-dev:armhf \
             libgles2-mesa-dev:armhf \
-            libasound2-dev:armhf \
+            libglvnd-dev:armhf \
             libsqlite3-dev:armhf \
             libavcodec-dev:armhf \
             libavformat-dev:armhf \
             libavutil-dev:armhf \
+            libavfilter-dev:armhf \
             libswresample-dev:armhf \
-            libswscale-dev:armhf || true
+            libswscale-dev:armhf
+          sudo apt-get install -y libasound2-dev:armhf \
+            || sudo apt-get install -y libasound2t64-dev:armhf
+
+      - name: Check native deps are visible to pkg-config
+        env:
+          PKG_CONFIG_ALLOW_CROSS: "1"
+          PKG_CONFIG_PATH: "/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig"
+          PKG_CONFIG_LIBDIR: "/usr/lib/arm-linux-gnueabihf/pkgconfig"
+        run: |
+          pkg-config --modversion \
+            dbus-1 alsa libdrm gbm egl glesv2 \
+            libavformat libavcodec libavutil libavfilter \
+            libswresample libswscale
 
       - name: Build reborn (armv7)
         env:
@@ -57,6 +94,11 @@ jobs:
         run: |
           mkdir -p dist/reborn-ai
           cp target/armv7-unknown-linux-gnueabihf/release/reborn dist/reborn-ai/reborn
+          # FFmpeg membrane: the stock system copy in /usr/lib/reborn is
+          # used when present; ship ours alongside for completeness.
+          membrane="$(find target/armv7-unknown-linux-gnueabihf/release/build -name libreborn_media.so | head -n 1)"
+          if [ -n "$membrane" ]; then cp "$membrane" dist/reborn-ai/libreborn_media.so; fi
+          chmod +x dist/reborn-ai/reborn
           cat > dist/reborn-ai/manifest.json <<'JSON'
           { "schema": 1, "id": "reborn-ai", "name": "Reborn AI", "version": "1", "api": 1, "role": "home", "exec": "reborn" }
           JSON
