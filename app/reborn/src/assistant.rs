@@ -1,7 +1,5 @@
 use reborn_core::AssistantRequest;
-use reborn_observability::Level;
 use reborn_platform::gemini;
-use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
@@ -64,7 +62,6 @@ impl Assistant {
             AssistantRequest::SetKey(key) => {
                 self.client.save_key(&key).map_err(|e| e.to_string())?;
                 self.last_error = None;
-                reborn_observability::log(Level::Info, "assistant", "key saved", json!({}));
                 Ok(())
             }
             AssistantRequest::ClearKey => {

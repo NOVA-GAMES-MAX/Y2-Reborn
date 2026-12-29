@@ -62,6 +62,7 @@ jobs:
             libgles2-mesa-dev:armhf \
             libglvnd-dev:armhf \
             libsqlite3-dev:armhf \
+            libblkid-dev:armhf \
             libavcodec-dev:armhf \
             libavformat-dev:armhf \
             libavutil-dev:armhf \
@@ -88,7 +89,7 @@ jobs:
           PKG_CONFIG_PATH: "/usr/lib/arm-linux-gnueabihf/pkgconfig:/usr/share/pkgconfig"
           PKG_CONFIG_LIBDIR: "/usr/lib/arm-linux-gnueabihf/pkgconfig"
         run: |
-          cargo zigbuild --release --target armv7-unknown-linux-gnueabihf -p reborn
+          cargo zigbuild --release --target armv7-unknown-linux-gnueabihf -p reborn --bin reborn
 
       - name: Package app folder
         run: |
