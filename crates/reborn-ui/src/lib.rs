@@ -345,8 +345,10 @@ pub struct LastFmView {
 /// AI Assistant (Gemini) as the UI shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AssistantView {
-    /// A key is stored on the device.
+    /// A key is usable (stored on the device or built in).
     pub has_key: bool,
+    /// A key was entered on this device and can be removed again.
+    pub key_on_device: bool,
     /// A request is running.
     pub busy: bool,
     /// Conversation turns to display (role "You"/"Assistant", text).

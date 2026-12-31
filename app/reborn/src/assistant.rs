@@ -35,6 +35,10 @@ impl Assistant {
         self.client.has_key()
     }
 
+    pub fn has_stored_key(&self) -> bool {
+        self.client.has_stored_key()
+    }
+
     pub fn busy(&self) -> bool {
         self.busy
     }
@@ -167,6 +171,7 @@ impl super::Runtime {
 
     pub(crate) fn assistant_view(&mut self) {
         self.ui.assistant.has_key = self.assistant.has_key();
+        self.ui.assistant.key_on_device = self.assistant.has_stored_key();
         self.ui.assistant.busy = self.assistant.busy();
         self.ui.assistant.error = self.assistant.error().map(|s| s.to_owned());
         self.ui.assistant.messages = self.assistant.messages();

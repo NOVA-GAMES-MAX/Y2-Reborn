@@ -121,6 +121,18 @@ impl Client {
         self.load_key().is_some()
     }
 
+    /// Whether a key was entered on this device (as opposed to the
+    /// built-in fallback key).
+    pub fn has_stored_key(&self) -> bool {
+        let Ok(raw) = fs::read(&self.key_path) else {
+            return false;
+        };
+        if let Ok(s) = serde_json::from_slice::<State>(&raw) {
+            return !s.api_key.trim().is_empty();
+        }
+        matches!(String::from_utf8(raw), Ok(k) if !k.trim().is_empty())
+    }
+
     /// Ask Gemini with conversation history (last turns). `turns` should include
     /// the latest user prompt as the final "user" turn.
     pub fn ask(&self, turns: &[Turn]) -> Result<String, Error> {
@@ -140,7 +152,7 @@ impl Client {
             "contents": contents,
             "generationConfig": {
                 "temperature": 0.7,
-                "maxOutputTokens": 512
+                "maxOutputTokens": 2048
             }
         });
         let body_bytes = serde_json::to_vec(&body).map_err(|_| Error::BadReply)?;
@@ -158,15 +170,21 @@ fn parse_reply(bytes: &[u8]) -> Result<String, Error> {
             .unwrap_or("request failed");
         return Err(Error::Api(msg.chars().take(200).collect()));
     }
-    let text = v
+    // A reply can arrive in several parts; taking only the first one
+    // would cut the answer off mid-sentence.
+    let parts = v
         .get("candidates")
         .and_then(|c| c.get(0))
         .and_then(|c| c.get("content"))
         .and_then(|c| c.get("parts"))
-        .and_then(|p| p.get(0))
-        .and_then(|p| p.get("text"))
-        .and_then(|t| t.as_str())
+        .and_then(|p| p.as_array())
         .ok_or(Error::BadReply)?;
+    let mut text = String::new();
+    for part in parts {
+        if let Some(t) = part.get("text").and_then(|t| t.as_str()) {
+            text.push_str(t);
+        }
+    }
     let text = text.trim().to_owned();
     if text.is_empty() {
         return Err(Error::BadReply);

@@ -424,51 +424,138 @@ fn settings(ui: &Ui, m: &AppModel, tracks: &[Track]) -> Page {
     ])
 }
 
+/// Wrap one chat turn into display lines that fit the row width, so a long
+/// reply is read in full (the list scrolls) instead of being cut off.
+/// Paragraph breaks are kept; blank lines are dropped.
+fn chat_lines(role: &str, text: &str) -> Vec<String> {
+    use crate::text::{width, Face};
+    let max = 400.0f32;
+    let prefix = format!("{role}: ");
+    let first_limit = max - width(Face::R15, &prefix);
+    let fits = |s: &str, limit: f32| width(Face::R15, s) <= limit;
+    let mut lines: Vec<String> = Vec::new();
+    for paragraph in text.lines() {
+        let paragraph = paragraph.trim();
+        if paragraph.is_empty() {
+            continue;
+        }
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let mut rest = word.to_string();
+            loop {
+                let limit = if lines.is_empty() && current.is_empty() {
+                    first_limit
+                } else {
+                    max
+                };
+                let candidate = if current.is_empty() {
+                    rest.clone()
+                } else {
+                    format!("{current} {rest}")
+                };
+                if fits(&candidate, limit) {
+                    current = candidate;
+                    break;
+                }
+                if !current.is_empty() {
+                    let done = std::mem::take(&mut current);
+                    lines.push(if lines.is_empty() {
+                        format!("{prefix}{done}")
+                    } else {
+                        done
+                    });
+                    continue;
+                }
+                // One word longer than the row: split it by characters.
+                let mut part = String::new();
+                for ch in rest.chars() {
+                    let cand = format!("{part}{ch}");
+                    if fits(&cand, limit) {
+                        part = cand;
+                    } else {
+                        break;
+                    }
+                }
+                if part.is_empty() {
+                    part = rest.chars().take(1).collect();
+                }
+                let used = part.chars().count();
+                lines.push(if lines.is_empty() {
+                    format!("{prefix}{part}")
+                } else {
+                    part
+                });
+                rest = rest.chars().skip(used).collect();
+                if rest.is_empty() {
+                    break;
+                }
+            }
+        }
+        if !current.is_empty() {
+            lines.push(if lines.is_empty() {
+                format!("{prefix}{current}")
+            } else {
+                current
+            });
+        }
+    }
+    if lines.is_empty() {
+        lines.push(prefix.trim_end().to_string());
+    }
+    lines
+}
+
 /// Settings > AI Assistant: key and chat controls.
 fn assistant_settings(ui: &Ui, _m: &AppModel) -> Page {
-    let status = if ui.assistant.has_key {
-        "API key saved on this device"
+    let a = &ui.assistant;
+    let status = if a.key_on_device {
+        "Ready — your key is saved on this device."
+    } else if a.has_key {
+        "Ready — using the built-in key."
     } else {
-        "No API key set"
+        "No API key set. Set one to use the assistant."
+    };
+    let key_state = if a.key_on_device {
+        "Saved on device"
+    } else if a.has_key {
+        "Built-in (tap to replace)"
+    } else {
+        "Not set"
     };
     let mut rows = vec![
-        row(
-            "API Key",
-            "assistant_set_key",
-            if ui.assistant.has_key {
-                "Set (tap to replace)"
-            } else {
-                "Not set"
-            },
-        )
-        .with_kind(RowKind::Chevron),
         row("Ask Assistant", "assistant_go_chat", "").with_kind(RowKind::Chevron),
-        row("Clear Chat", "assistant_clear_chat", ""),
+        row("API Key", "assistant_set_key", key_state).with_kind(RowKind::Chevron),
+        row("Model", "assistant_model", "gemini-3.5-flash-lite"),
     ];
-    if ui.assistant.has_key {
+    if !a.messages.is_empty() {
+        rows.push(row("New Chat", "assistant_clear_chat", ""));
+    }
+    if a.key_on_device {
         rows.push(row("Remove API Key", "assistant_clear_key", ""));
     }
-    rows.push(row("Model", "assistant_model", "gemini-3.5-flash-lite"));
     Page::hero("AI Assistant", status).with_rows(rows)
 }
 
 fn assistant_chat(ui: &Ui, _m: &AppModel) -> Page {
     let a = &ui.assistant;
-    let mut rows: Vec<Item> = vec![
-        row(
-            if a.busy {
-                "Asking..."
-            } else {
-                "Ask a Question"
-            },
-            "assistant_ask",
-            "",
-        )
-        .with_kind(RowKind::Chevron),
-        row("Clear Chat", "assistant_clear_chat", ""),
-    ];
+    let mut rows: Vec<Item> = vec![row(
+        if a.busy {
+            "Thinking..."
+        } else {
+            "Ask a Question"
+        },
+        "assistant_ask",
+        "",
+    )
+    .with_kind(RowKind::Chevron)];
+    if !a.messages.is_empty() && !a.busy {
+        rows.push(row("New Chat", "assistant_clear_chat", ""));
+    }
     if !a.has_key {
         rows.push(row("Set API Key", "assistant_set_key", "Required").with_kind(RowKind::Chevron));
+    }
+    if a.messages.is_empty() && !a.busy {
+        rows.push(Item::new("No messages yet.", "assistant_noop"));
     }
     for (role, text) in a
         .messages
@@ -479,20 +566,18 @@ fn assistant_chat(ui: &Ui, _m: &AppModel) -> Page {
         .into_iter()
         .rev()
     {
-        let mut label = format!("{role}: {text}");
-        if label.chars().count() > 120 {
-            label = label.chars().take(117).collect::<String>() + "...";
+        for line in chat_lines(role, text).into_iter().take(80) {
+            rows.push(Item::new(line, "assistant_noop"));
         }
-        rows.push(Item::new(label, "assistant_noop"));
     }
     let status = if let Some(err) = &a.error {
-        err.clone()
+        format!("Couldn't get an answer: {err}")
     } else if a.busy {
-        "Waiting for Gemini...".to_owned()
+        "Thinking...".to_owned()
     } else if a.messages.is_empty() {
-        "Ask Gemini (gemini-3.5-flash-lite).".to_owned()
+        "Ask anything. The assistant remembers the last 10 turns.".to_owned()
     } else {
-        "Conversation (last 10 turns kept).".to_owned()
+        "Last 10 turns. Turn the wheel to read.".to_owned()
     };
     Page::hero("Assistant", status).with_rows(rows)
 }

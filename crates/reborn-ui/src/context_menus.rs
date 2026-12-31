@@ -595,6 +595,7 @@ impl Ui {
                         let key = std::mem::take(&mut k.text);
                         self.keyboard = None;
                         self.assistant.has_key = true;
+                        self.assistant.key_on_device = true;
                         self.assistant.error = None;
                         Effect::Assistant(reborn_core::AssistantRequest::SetKey(key))
                     }

@@ -367,7 +367,7 @@ impl Ui {
                 Effect::Assistant(reborn_core::AssistantRequest::ClearChat)
             }
             "assistant_clear_key" => {
-                self.assistant.has_key = false;
+                self.assistant.key_on_device = false;
                 self.assistant.messages.clear();
                 self.assistant.error = None;
                 self.assistant.busy = false;
