@@ -140,6 +140,71 @@ static void set_problem(int status, int error, const char *body) {
         snprintf(problem, sizeof(problem), "Gemini has a problem (status %d). Try again later.", status);
 }
 
+/* The built-in font has no emoji faces (they would show as boxes), so turn
+ * the common ones into supported symbols or plain ASCII, and drop the
+ * decorative pictographs. Other scripts pass through untouched. */
+static const char *emoji_text(unsigned cp) {
+    switch (cp) {
+        case 0x1f600: case 0x1f642: case 0x1f60a: return ":)";
+        case 0x1f603: case 0x1f604: case 0x1f601: case 0x1f923: case 0x1f606: return ":D";
+        case 0x1f60d: case 0x1f970: case 0x2764: return "<3";
+        case 0x1f60e: return "B)";
+        case 0x1f609: return ";)";
+        case 0x1f622: case 0x1f62d: case 0x1f61e: case 0x1f972: return ":(";
+        case 0x1f620: case 0x1f621: return ">:(";
+        case 0x1f634: return "zZ";
+        case 0x1f914: return ":?";
+        case 0x1f44d: return "+1";
+        case 0x1f44e: return "-1";
+        case 0x2753: case 0x2754: return "?";
+        case 0x2757: case 0x2755: return "!";
+        default: return NULL;
+    }
+}
+
+static bool emoji_kept(unsigned cp) {
+    return cp == 0x2605 || cp == 0x2606 || cp == 0x2665 || cp == 0x266a || cp == 0x266b ||
+           cp == 0x2713 || cp == 0x2715 || cp == 0x232b;
+}
+
+static char *sanitize_emoji(const char *text) {
+    buf out = {0};
+    bool last_space = false;
+    for (const unsigned char *s = (const unsigned char *)text; *s;) {
+        unsigned cp = *s;
+        size_t len = 1;
+        if (cp >= 0xf0) { cp &= 7; len = 4; }
+        else if (cp >= 0xe0) { cp &= 15; len = 3; }
+        else if (cp >= 0xc0) { cp &= 31; len = 2; }
+        bool valid = true;
+        for (size_t i = 1; i < len; i++) {
+            if ((s[i] & 0xc0) != 0x80) { valid = false; break; }
+            cp = (cp << 6) | (s[i] & 0x3f);
+        }
+        if (!valid) { s++; continue; }
+        const unsigned char *bytes = s;
+        s += len;
+        const char *word = emoji_text(cp);
+        if (word) {
+            if (!buf_add(&out, word)) goto fail;
+            last_space = false;
+            continue;
+        }
+        bool strip = cp >= 0x1f000 || (cp >= 0x2600 && cp <= 0x27bf && !emoji_kept(cp)) ||
+                     (cp >= 0x2300 && cp <= 0x23ff && !emoji_kept(cp)) ||
+                     (cp >= 0xfe00 && cp <= 0xfe0f) || cp == 0x200d || cp == 0x20e3;
+        if (strip) continue;
+        if (cp == ' ' && last_space) continue; /* tidy gaps left by dropped emoji */
+        if (!buf_put(&out, (const char *)bytes, len)) goto fail;
+        last_space = cp == ' ';
+    }
+    if (!out.at) return strdup("");
+    return out.at;
+fail:
+    free(out.at);
+    return strdup(text);
+}
+
 char *gemini_ask(y2_program *p, const gemini_turn *turns, int count, const char *prompt) {
     char key_header[160];
     snprintf(key_header, sizeof(key_header), "x-goog-api-key: %s", API_KEY);
@@ -165,6 +230,11 @@ char *gemini_ask(y2_program *p, const gemini_turn *turns, int count, const char 
     }
     char *answer = answer_of(reply ? reply : "");
     free(reply);
+    if (answer) {
+        char *clean = sanitize_emoji(answer);
+        free(answer);
+        answer = clean;
+    }
     if (!answer || !*answer) {
         free(answer);
         snprintf(problem, sizeof(problem), "Gemini's answer came back empty. Try again.");

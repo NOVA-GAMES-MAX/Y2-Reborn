@@ -65,21 +65,16 @@ static char *transcript(const history *h) {
     return text;
 }
 
-/* Ask one question; false only when the app has to end. */
-static bool ask_page(y2_program *p, history *h, const char *prefill) {
-    char text[512] = "";
-    if (prefill) snprintf(text, sizeof(text), "%s", prefill);
-    int answer = y2_enter_text(p, "Message Assistant", text, sizeof(text));
-    if (answer == Y2_MUST_END) return false;
-    if (answer != 0 || !text[0]) return true; /* went back, or nothing written */
+/* Send one prompt (typed or a shortcut), show the answer; false only when the app has to end. */
+static bool send_prompt(y2_program *p, history *h, const char *prompt) {
     y2_working(p, "Thinking...", -1);
-    char *reply = gemini_ask(p, h->at, h->count, text);
+    char *reply = gemini_ask(p, h->at, h->count, prompt);
     if (!reply) {
         return y2_message(p, "Assistant", gemini_problem()) != Y2_MUST_END;
     }
     /* Keep a bounded copy in the history; the page shows the full answer. */
     char *kept = copy_text(reply, strlen(reply) > MAX_REPLY ? MAX_REPLY : strlen(reply));
-    history_push(h, "user", text);
+    history_push(h, "user", prompt);
     if (kept) {
         history_push(h, "model", kept);
         free(kept);
@@ -87,6 +82,16 @@ static bool ask_page(y2_program *p, history *h, const char *prefill) {
     int shown = y2_message(p, "Assistant", reply);
     free(reply);
     return shown != Y2_MUST_END;
+}
+
+/* Ask one question; false only when the app has to end. */
+static bool ask_page(y2_program *p, history *h, const char *prefill) {
+    char text[2048] = "";
+    if (prefill) snprintf(text, sizeof(text), "%s", prefill);
+    int answer = y2_enter_text(p, "Message Assistant", text, sizeof(text));
+    if (answer == Y2_MUST_END) return false;
+    if (answer != 0 || !text[0]) return true; /* went back, or nothing written */
+    return send_prompt(p, h, text);
 }
 
 static bool read_page(y2_program *p, const char *title, const char *text) {
@@ -111,14 +116,45 @@ int main(void) {
     char try_labels[3][64];
     for (size_t i = 0; i < sizeof(tries) / sizeof(*tries); i++)
         snprintf(try_labels[i], sizeof(try_labels[i]), "Try: %s", tries[i]);
+    static const char *const followups[] = {
+        "Explain that more simply, in plain words.",
+        "Give a concrete example of that.",
+        "Continue from where you stopped.",
+        "Summarize that in one sentence.",
+    };
     for (int start = 0;;) {
         char turns_note[24] = "";
-        y2_item items[6];
+        char preview[48] = "";
+        y2_item items[9];
         int count = 0;
         items[count++] = (y2_item){"Message Assistant", NULL};
         if (h.count) {
+            const char *last = last_reply(&h);
+            if (last) {
+                int shown = 0;
+                size_t bytes = 0;
+                for (const unsigned char *s = (const unsigned char *)last; *s && shown < 28; s++) {
+                    if ((*s & 0xc0) != 0x80) shown++;
+                    if (bytes + 1 >= sizeof(preview)) break;
+                    preview[bytes++] = (char)*s;
+                }
+                preview[bytes] = 0;
+                while (bytes > 0) { /* drop a letter split by the cut */
+                    size_t lead = bytes - 1;
+                    while (lead > 0 && ((unsigned char)preview[lead] & 0xc0) == 0x80) lead--;
+                    unsigned char first = (unsigned char)preview[lead];
+                    size_t want = first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : first >= 0xc0 ? 2 : 1;
+                    if (lead + want <= bytes) break;
+                    bytes = lead;
+                    preview[bytes] = 0;
+                }
+            }
             snprintf(turns_note, sizeof(turns_note), "%d turns", h.count);
-            items[count++] = (y2_item){"Read last reply", NULL};
+            items[count++] = (y2_item){"Read last reply", preview[0] ? preview : NULL};
+            items[count++] = (y2_item){"Explain simpler", NULL};
+            items[count++] = (y2_item){"Give an example", NULL};
+            items[count++] = (y2_item){"Continue", NULL};
+            items[count++] = (y2_item){"Summarize", NULL};
             items[count++] = (y2_item){"Read conversation", turns_note};
             items[count++] = (y2_item){"New Chat", NULL};
         } else {
@@ -132,7 +168,8 @@ int main(void) {
         if (h.count) {
             if (at == 0) { if (!ask_page(p, &h, NULL)) break; }
             else if (at == 1) { if (!read_page(p, "Assistant", last_reply(&h))) break; }
-            else if (at == 2) {
+            else if (at >= 2 && at <= 5) { if (!send_prompt(p, &h, followups[at - 2])) break; }
+            else if (at == 6) {
                 char *text = transcript(&h);
                 bool on = text && read_page(p, "Conversation", text);
                 free(text);
