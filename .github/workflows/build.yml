@@ -26,6 +26,8 @@ jobs:
             -Wl,--gc-sections -lm -ldl \
             -o dist/reborn-ai/reborn-ai
           cp manifest.json icon.png dist/reborn-ai/
+          mkdir -p dist/reborn-ai/assets
+          cp assets/font.ttf assets/font-bold.ttf assets/FONT-LICENSE.txt dist/reborn-ai/assets/
           chmod +x dist/reborn-ai/reborn-ai
           cd dist && zip -r reborn-ai-app.zip reborn-ai
 
