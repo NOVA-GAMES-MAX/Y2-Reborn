@@ -30,8 +30,9 @@ static void history_push(history *h, const char *role, const char *text) {
     }
     char *copy = copy_text(text, strlen(text));
     if (!copy) return;
-    h->at = realloc(h->at, (size_t)(h->count + 1) * sizeof(*h->at));
-    if (!h->at) { free(copy); return; }
+    gemini_turn *grown = realloc(h->at, (size_t)(h->count + 1) * sizeof(*h->at));
+    if (!grown) { free(copy); return; }
+    h->at = grown;
     h->at[h->count] = (gemini_turn){role, copy};
     h->count++;
 }
@@ -49,17 +50,50 @@ static const char *last_reply(const history *h) {
     return NULL;
 }
 
-/* The whole conversation as one text, "You: ...\n\nAssistant: ...". To free(). */
+/* The first `max` letters of `text` into `out`, never half a letter. */
+static void first_letters(const char *text, char *out, size_t out_size, int max) {
+    int shown = 0;
+    size_t bytes = 0;
+    for (const unsigned char *s = (const unsigned char *)text; *s && shown < max; s++) {
+        if ((*s & 0xc0) != 0x80) shown++;
+        if (bytes + 1 >= out_size) break;
+        out[bytes++] = (char)*s;
+    }
+    out[bytes] = 0;
+    while (bytes > 0) { /* drop a letter split by the cut */
+        size_t lead = bytes - 1;
+        while (lead > 0 && ((unsigned char)out[lead] & 0xc0) == 0x80) lead--;
+        unsigned char first = (unsigned char)out[lead];
+        size_t want = first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : first >= 0xc0 ? 2 : 1;
+        if (lead + want <= bytes) break;
+        bytes = lead;
+        out[bytes] = 0;
+    }
+}
+
+/* The conversation as one text, "You: ...\n\nAssistant: ...", newest turns
+ * first within a size cap so a long chat still opens quickly. To free(). */
 static char *transcript(const history *h) {
-    size_t size = 1;
-    for (int i = 0; i < h->count; i++)
-        size += strlen(h->at[i].role) + 2 + strlen(h->at[i].text) + 2;
+    int first = h->count;
+    size_t size = 1; /* the closing 0 */
+    for (int i = h->count - 1; i >= 0; i--) {
+        size_t turn = 2 + strlen(!strcmp(h->at[i].role, "model") ? "Assistant" : "You") + 2 +
+                      strlen(h->at[i].text);
+        if (i != h->count - 1 && size + turn > 100000) break;
+        size += turn;
+        first = i;
+    }
     char *text = malloc(size);
     if (!text) return NULL;
     size_t at = 0;
-    for (int i = 0; i < h->count; i++) {
+    for (int i = first; i < h->count; i++) {
         const char *who = !strcmp(h->at[i].role, "model") ? "Assistant" : "You";
-        at += (size_t)snprintf(text + at, size - at, "%s%s: %s", i ? "\n\n" : "", who, h->at[i].text);
+        int written = snprintf(text + at, size - at, "%s%s: %s", i > first ? "\n\n" : "", who, h->at[i].text);
+        if (written < 0 || (size_t)written >= size - at) {
+            free(text);
+            return NULL;
+        }
+        at += (size_t)written;
     }
     text[at] = 0;
     return text;
@@ -130,25 +164,7 @@ int main(void) {
         items[count++] = (y2_item){"Message Assistant", NULL};
         if (h.count) {
             const char *last = last_reply(&h);
-            if (last) {
-                int shown = 0;
-                size_t bytes = 0;
-                for (const unsigned char *s = (const unsigned char *)last; *s && shown < 28; s++) {
-                    if ((*s & 0xc0) != 0x80) shown++;
-                    if (bytes + 1 >= sizeof(preview)) break;
-                    preview[bytes++] = (char)*s;
-                }
-                preview[bytes] = 0;
-                while (bytes > 0) { /* drop a letter split by the cut */
-                    size_t lead = bytes - 1;
-                    while (lead > 0 && ((unsigned char)preview[lead] & 0xc0) == 0x80) lead--;
-                    unsigned char first = (unsigned char)preview[lead];
-                    size_t want = first >= 0xf0 ? 4 : first >= 0xe0 ? 3 : first >= 0xc0 ? 2 : 1;
-                    if (lead + want <= bytes) break;
-                    bytes = lead;
-                    preview[bytes] = 0;
-                }
-            }
+            if (last) first_letters(last, preview, sizeof(preview), 28);
             snprintf(turns_note, sizeof(turns_note), "%d turns", h.count);
             items[count++] = (y2_item){"Read last reply", preview[0] ? preview : NULL};
             items[count++] = (y2_item){"Explain simpler", NULL};
