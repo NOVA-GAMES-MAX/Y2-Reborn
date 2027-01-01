@@ -353,6 +353,9 @@ pub struct AssistantView {
     pub busy: bool,
     /// Conversation turns to display (role "You"/"Assistant", text).
     pub messages: Vec<(String, String)>,
+    /// Wrapped display lines per message, computed once when the
+    /// conversation changes (not on every frame).
+    pub wrapped: Vec<Vec<String>>,
     /// Last error to show.
     pub error: Option<String>,
 }

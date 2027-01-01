@@ -360,8 +360,21 @@ impl Ui {
                 self.keyboard = Some(keyboard::Keyboard::new(keyboard::Purpose::AssistantAsk, ""));
                 Effect::None
             }
+            k if k.starts_with("assistant_suggest:") => {
+                if self.assistant.busy {
+                    self.flash("Assistant is already thinking");
+                    return Some(Effect::None);
+                }
+                let prompt = &k["assistant_suggest:".len()..];
+                self.keyboard = Some(keyboard::Keyboard::new(
+                    keyboard::Purpose::AssistantAsk,
+                    prompt,
+                ));
+                Effect::None
+            }
             "assistant_clear_chat" => {
                 self.assistant.messages.clear();
+                self.assistant.wrapped.clear();
                 self.assistant.error = None;
                 self.assistant.busy = false;
                 Effect::Assistant(reborn_core::AssistantRequest::ClearChat)
@@ -369,6 +382,7 @@ impl Ui {
             "assistant_clear_key" => {
                 self.assistant.key_on_device = false;
                 self.assistant.messages.clear();
+                self.assistant.wrapped.clear();
                 self.assistant.error = None;
                 self.assistant.busy = false;
                 Effect::Assistant(reborn_core::AssistantRequest::ClearKey)

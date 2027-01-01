@@ -127,6 +127,9 @@ impl Assistant {
                     match result {
                         Ok(text) => {
                             self.last_error = None;
+                            // Cap stored replies so a maximum-length answer
+                            // cannot make the chat page wrap work unbounded.
+                            let text: String = text.chars().take(20_000).collect();
                             self.turns.push(gemini::Turn {
                                 role: "model".into(),
                                 text,
@@ -175,5 +178,15 @@ impl super::Runtime {
         self.ui.assistant.busy = self.assistant.busy();
         self.ui.assistant.error = self.assistant.error().map(|s| s.to_owned());
         self.ui.assistant.messages = self.assistant.messages();
+        // Wrap once here, when the conversation changes, instead of on
+        // every frame the chat page is drawn.
+        let wrapped = self
+            .ui
+            .assistant
+            .messages
+            .iter()
+            .map(|(_, text)| reborn_ui::pages::chat_lines(text))
+            .collect();
+        self.ui.assistant.wrapped = wrapped;
     }
 }

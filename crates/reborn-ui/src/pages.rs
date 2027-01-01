@@ -428,7 +428,7 @@ fn settings(ui: &Ui, m: &AppModel, tracks: &[Track]) -> Page {
 /// the two-space indent the chat page adds), so a long reply is read in
 /// full (the list scrolls) instead of being cut off. Paragraph breaks are
 /// kept; blank lines are dropped.
-fn chat_lines(text: &str) -> Vec<String> {
+pub fn chat_lines(text: &str) -> Vec<String> {
     use crate::text::{width, Face};
     let max = 384.0f32;
     let fits = |s: &str| width(Face::R15, s) <= max;
@@ -550,8 +550,32 @@ fn assistant_chat(ui: &Ui, _m: &AppModel) -> Page {
         for line in chat_lines("Ask anything. I remember the last 10 turns.") {
             rows.push(Item::new(line, "assistant_noop"));
         }
+        for (label, prompt) in [
+            (
+                "Explain quantum computing simply",
+                "Explain quantum computing simply",
+            ),
+            (
+                "Write a haiku about the moon",
+                "Write a haiku about the moon",
+            ),
+            (
+                "Give me a study plan for exams",
+                "Give me a study plan for exams",
+            ),
+            ("Tell me a joke", "Tell me a joke"),
+        ] {
+            rows.push(
+                Item::new(
+                    format!("Try: “{label}”"),
+                    format!("assistant_suggest:{prompt}"),
+                )
+                .with_kind(RowKind::Chevron),
+            );
+        }
     }
-    for (role, text) in a
+    let cached = a.wrapped.len() == a.messages.len();
+    for (index, (role, text)) in a
         .messages
         .iter()
         .rev()
@@ -559,9 +583,25 @@ fn assistant_chat(ui: &Ui, _m: &AppModel) -> Page {
         .collect::<Vec<_>>()
         .into_iter()
         .rev()
+        .enumerate()
     {
-        rows.push(Item::new(role.clone(), "assistant_noop"));
-        for line in chat_lines(text).into_iter().take(400) {
+        // Index into the full conversation so cached lines stay aligned.
+        let global = a.messages.len().saturating_sub(10) + index;
+        let header = Item::new(role.clone(), "assistant_noop");
+        rows.push(if role == "Assistant" {
+            header.with_secondary("gemini-3.5-flash-lite")
+        } else {
+            header
+        });
+        let lines = if cached {
+            a.wrapped
+                .get(global)
+                .cloned()
+                .unwrap_or_else(|| chat_lines(text))
+        } else {
+            chat_lines(text)
+        };
+        for line in lines.into_iter().take(400) {
             rows.push(Item::new(format!("  {line}"), "assistant_noop"));
         }
     }

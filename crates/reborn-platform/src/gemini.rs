@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 pub const MODEL: &str = "gemini-3.5-flash-lite";
 const ENDPOINT: &str =
     "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
-const TIMEOUT_SECS: &str = "30";
+const TIMEOUT_SECS: &str = "120";
 const CONNECT_TIMEOUT_SECS: &str = "10";
 // Baked-in key (local personal build; do not publish).
 const BAKED_IN_KEY: &str = concat!("AQ.Ab8RN6JgdV6qZaujIaz2ltN7Idgfa", "NG71iHJwlMDxCn7zyiQhg");

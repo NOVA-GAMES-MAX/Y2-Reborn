@@ -608,6 +608,9 @@ impl Ui {
                         self.keyboard = None;
                         self.assistant.busy = true;
                         self.assistant.error = None;
+                        self.assistant
+                            .wrapped
+                            .push(crate::pages::chat_lines(&prompt));
                         self.assistant.messages.push(("You".into(), prompt.clone()));
                         Effect::Assistant(reborn_core::AssistantRequest::Ask(prompt))
                     }
