@@ -116,7 +116,7 @@ static void draw_stopwatch(y2_program *p) {
     draw_text(p, 24, 150, sw_running ? "running" : "paused", C_DIM, false);
     int y = 200;
     for (int i = sw_lap_count - 1; i >= 0 && y < y2_height(p) - 80; i--) {
-        char lap[48];
+        char lap[64];
         sw_format(buf, sizeof(buf), sw_laps[i]);
         snprintf(lap, sizeof(lap), "Lap %d   %s", i + 1, buf);
         round_rect(p, 16, y - 6, y2_width(p) - 32, 40, 12, C_PANEL);
@@ -223,7 +223,7 @@ static void draw_calendar(y2_program *p) {
         int pos = col0 + d - 1;
         int x = left + (pos % 7) * cw, y = top + rh + (pos / 7) * rh;
         if (is_current && d == now->tm_mday) round_rect(p, x + 2, y - 3, cw - 4, rh - 2, 10, C_TEAL);
-        char num[4];
+        char num[12];
         snprintf(num, sizeof(num), "%d", d);
         draw_text(p, x + 8, y + 2, num, is_current && d == now->tm_mday ? C_ON : C_DIM, false);
     }
