@@ -119,7 +119,7 @@ static bool send_prompt(y2_program *p, history *h, const char *prompt) {
 }
 
 /* ---- typing: the SDK keyboard layout (MIT, from y2ui.c) with an uppercase
- * layer, word predictions on the volume buttons, and an emoticon layer ---- */
+ * layer and an emoticon layer ---- */
 
 static const char *const KB_LOWER = "abcdefghijklmnopqrstuvwxyz0123456789 .,-@/:_";
 static const char *const KB_UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ!?&#%+=*()'\";~$<>";
@@ -132,45 +132,6 @@ static const char *const KB_EXTRA[] = {
 };
 #define KB_EXTRA_COUNT ((int)(sizeof(KB_EXTRA) / sizeof(*KB_EXTRA)))
 
-static const char *const WORDS[] = {
-    "the", "be", "to", "of", "and", "a", "in", "that", "have", "i", "it", "for", "not", "on",
-    "with", "he", "as", "you", "do", "at", "this", "but", "his", "by", "from", "they", "we",
-    "say", "her", "she", "or", "will", "an", "my", "one", "all", "would", "there", "their",
-    "what", "so", "up", "out", "if", "about", "who", "get", "which", "go", "me", "when",
-    "make", "can", "like", "time", "no", "just", "him", "know", "take", "people", "into",
-    "year", "your", "good", "some", "could", "them", "see", "other", "than", "then", "now",
-    "look", "only", "come", "its", "over", "think", "also", "back", "after", "use", "two",
-    "how", "our", "work", "first", "well", "way", "even", "new", "want", "because", "any",
-    "these", "give", "day", "most", "us", "tell", "more", "great", "between", "explain",
-    "write", "please", "thanks", "hello", "help", "example", "story", "song", "music",
-    "python", "code", "homework", "essay", "summary", "translate", "meaning", "difference",
-};
-
-static bool starts_with_ci(const char *word, const char *prefix, size_t length) {
-    for (size_t i = 0; i < length; i++) {
-        char a = word[i], b = prefix[i];
-        if (!a) return false;
-        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-        if (a != b) return false;
-    }
-    return true;
-}
-
-/* Word predictions for the fragment being typed. Returns their count. */
-static int predict(const char *text, const char *found[3]) {
-    size_t length = strlen(text);
-    if (length == 0 || text[length - 1] == ' ' || text[length - 1] == '\n') return 0;
-    const char *word = text + length;
-    while (word > text && word[-1] != ' ' && word[-1] != '\n') word--;
-    size_t wanted = (size_t)(text + length - word);
-    if (wanted < 2) return 0;
-    int count = 0;
-    for (size_t i = 0; i < sizeof(WORDS) / sizeof(*WORDS) && count < 3; i++)
-        if (strlen(WORDS[i]) > wanted && starts_with_ci(WORDS[i], word, wanted)) found[count++] = WORDS[i];
-    return count;
-}
-
 static bool sentence_start(const char *text) {
     size_t length = strlen(text);
     if (!length) return true;
@@ -182,12 +143,9 @@ static bool sentence_start(const char *text) {
 
 static int chat_keyboard(y2_program *p, const char *title, char *text, size_t size) {
     enum { EDGE = 24, TOP = 62, ACROSS = 11 };
-    int at = 0, layer = 0, picked = 0;
+    int at = 0, layer = 0;
     bool auto_shift = false;
     for (bool draw = true;;) {
-        const char *options[3];
-        int options_count = predict(text, options);
-        if (picked >= options_count) picked = 0;
         if (draw) {
             int width = y2_width(p), cell = (width - 2 * EDGE) / ACROSS;
             y2_fill(p, 0, 0, width, y2_height(p), 0x101418);
@@ -197,15 +155,9 @@ static int chat_keyboard(y2_program *p, const char *title, char *text, size_t si
             while (y2_text_width(end, Y2_NORMAL) > width - 2 * EDGE - 8) do end++; while ((*end & 0xC0) == 0x80);
             int x = y2_text(p, EDGE, TOP, end, 0xffffff);
             y2_fill(p, x + 1, TOP + 2, 2, y2_line_height(Y2_NORMAL) - 4, 0x4fd1c5);
-            if (options_count) {
-                char line[96] = "";
-                for (int i = 0; i < options_count; i++)
-                    snprintf(line + strlen(line), sizeof(line) - strlen(line), "%s%s", i ? "  " : "› ", options[i]);
-                y2_text_sized(p, EDGE, TOP + 44, line, picked ? 0x8a949e : 0x4fd1c5, Y2_SMALL);
-            }
             const char *keys = layer == 0 ? KB_LOWER : layer == 1 ? KB_UPPER : NULL;
             int count = keys ? (int)strlen(keys) : KB_EXTRA_COUNT;
-            int top = TOP + 84, tall = 40;
+            int top = TOP + 48, tall = 44;
             for (int i = 0; i < count; i++) {
                 char single[8];
                 const char *label;
@@ -218,7 +170,6 @@ static int chat_keyboard(y2_program *p, const char *title, char *text, size_t si
                 y2_text(p, kx + (cell - 2 - y2_text_width(label, Y2_NORMAL)) / 2, ky + 5, label,
                         i == at ? 0x101418 : 0xffffff);
             }
-            y2_text_sized(p, EDGE, y2_height(p) - 52, "Vol+: word   Vol-: next word", 0x8a949e, Y2_SMALL);
             y2_text_sized(p, EDGE, y2_height(p) - 30, "Play: done    Previous: delete    Next: ABC !? :)", 0x8a949e, Y2_SMALL);
             y2_present(p);
         }
@@ -235,17 +186,7 @@ static int chat_keyboard(y2_program *p, const char *title, char *text, size_t si
         else if (e.button == Y2_WHEEL_BACK) at = (at + count - 1) % count;
         else if (e.button == Y2_NEXT) { layer = (layer + 1) % 3; at = 0; auto_shift = false; }
         else if (e.button == Y2_PLAY) return 0;
-        else if (e.button == Y2_VOLUME_DOWN && options_count) picked = (picked + 1) % options_count;
-        else if (e.button == Y2_VOLUME_UP && options_count) {
-            const char *word = text + length;
-            while (word > text && word[-1] != ' ' && word[-1] != '\n') word--;
-            size_t room = size - 1 - (size_t)(word - text);
-            if (strlen(options[picked]) + 2 <= room) {
-                strcpy(text + (word - text), options[picked]);
-                strcat(text, " ");
-            }
-            picked = 0;
-        } else if (e.button == Y2_SELECT) {
+        else if (e.button == Y2_SELECT) {
             const char *key;
             char single[2] = {0, 0};
             if (keys) { single[0] = keys[at]; key = single; }
@@ -261,12 +202,10 @@ static int chat_keyboard(y2_program *p, const char *title, char *text, size_t si
                     layer = 1;
                     auto_shift = true;
                 }
-                picked = 0;
             }
         } else if (e.button == Y2_PREVIOUS && length) {
             while (length > 1 && (text[length - 1] & 0xC0) == 0x80) length--;
             text[length - 1] = 0;
-            picked = 0;
         }
         if (at >= count) at = 0;
     }
