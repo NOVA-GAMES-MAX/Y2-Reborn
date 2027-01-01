@@ -1,0 +1,154 @@
+/* Reborn AI: a small chat page for Gemini. SPDX-License-Identifier: MIT
+ *
+ * One menu: write a message, read the conversation, start again. The chat
+ * history lives only in memory (the last 10 turns) and is gone when the
+ * app ends. Every page hands Y2_MUST_END straight back to main. */
+#include "gemini.h"
+#include "y2ui.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_TURNS 20   /* ten questions and answers */
+#define MAX_REPLY 20000 /* characters of one answer kept for the chat */
+
+typedef struct { gemini_turn *at; int count; } history;
+
+static char *copy_text(const char *text, size_t size) {
+    char *copy = malloc(size + 1);
+    if (!copy) return NULL;
+    memcpy(copy, text, size);
+    copy[size] = 0;
+    return copy;
+}
+
+static void history_push(history *h, const char *role, const char *text) {
+    if (h->count == MAX_TURNS) { /* forget the oldest turn */
+        free(h->at[0].text);
+        memmove(h->at, h->at + 1, (size_t)(MAX_TURNS - 1) * sizeof(*h->at));
+        h->count--;
+    }
+    char *copy = copy_text(text, strlen(text));
+    if (!copy) return;
+    h->at = realloc(h->at, (size_t)(h->count + 1) * sizeof(*h->at));
+    if (!h->at) { free(copy); return; }
+    h->at[h->count] = (gemini_turn){role, copy};
+    h->count++;
+}
+
+static void history_clear(history *h) {
+    for (int i = 0; i < h->count; i++) free(h->at[i].text);
+    free(h->at);
+    h->at = NULL;
+    h->count = 0;
+}
+
+static const char *last_reply(const history *h) {
+    for (int i = h->count - 1; i >= 0; i--)
+        if (!strcmp(h->at[i].role, "model")) return h->at[i].text;
+    return NULL;
+}
+
+/* The whole conversation as one text, "You: ...\n\nAssistant: ...". To free(). */
+static char *transcript(const history *h) {
+    size_t size = 1;
+    for (int i = 0; i < h->count; i++)
+        size += strlen(h->at[i].role) + 2 + strlen(h->at[i].text) + 2;
+    char *text = malloc(size);
+    if (!text) return NULL;
+    size_t at = 0;
+    for (int i = 0; i < h->count; i++) {
+        const char *who = !strcmp(h->at[i].role, "model") ? "Assistant" : "You";
+        at += (size_t)snprintf(text + at, size - at, "%s%s: %s", i ? "\n\n" : "", who, h->at[i].text);
+    }
+    text[at] = 0;
+    return text;
+}
+
+/* Ask one question; false only when the app has to end. */
+static bool ask_page(y2_program *p, history *h, const char *prefill) {
+    char text[512] = "";
+    if (prefill) snprintf(text, sizeof(text), "%s", prefill);
+    int answer = y2_enter_text(p, "Message Assistant", text, sizeof(text));
+    if (answer == Y2_MUST_END) return false;
+    if (answer != 0 || !text[0]) return true; /* went back, or nothing written */
+    y2_working(p, "Thinking...", -1);
+    char *reply = gemini_ask(p, h->at, h->count, text);
+    if (!reply) {
+        return y2_message(p, "Assistant", gemini_problem()) != Y2_MUST_END;
+    }
+    /* Keep a bounded copy in the history; the page shows the full answer. */
+    char *kept = copy_text(reply, strlen(reply) > MAX_REPLY ? MAX_REPLY : strlen(reply));
+    history_push(h, "user", text);
+    if (kept) {
+        history_push(h, "model", kept);
+        free(kept);
+    }
+    int shown = y2_message(p, "Assistant", reply);
+    free(reply);
+    return shown != Y2_MUST_END;
+}
+
+static bool read_page(y2_program *p, const char *title, const char *text) {
+    return y2_message(p, title, text) != Y2_MUST_END;
+}
+
+int main(void) {
+    y2_program *p = y2_open();
+    if (!p) { perror("y2_open"); return 1; }
+    y2_style.background = 0x101418;
+    y2_style.text = 0xffffff;
+    y2_style.dim = 0x8a949e;
+    y2_style.accent = 0x4fd1c5;
+    y2_style.on_accent = 0x101418;
+
+    history h = {0};
+    static const char *const tries[] = {
+        "Tell me a joke",
+        "Write a haiku about the moon",
+        "Explain quantum computing simply",
+    };
+    char try_labels[3][64];
+    for (size_t i = 0; i < sizeof(tries) / sizeof(*tries); i++)
+        snprintf(try_labels[i], sizeof(try_labels[i]), "Try: %s", tries[i]);
+    for (int start = 0;;) {
+        char turns_note[24] = "";
+        y2_item items[6];
+        int count = 0;
+        items[count++] = (y2_item){"Message Assistant", NULL};
+        if (h.count) {
+            snprintf(turns_note, sizeof(turns_note), "%d turns", h.count);
+            items[count++] = (y2_item){"Read last reply", NULL};
+            items[count++] = (y2_item){"Read conversation", turns_note};
+            items[count++] = (y2_item){"New Chat", NULL};
+        } else {
+            for (size_t i = 0; i < sizeof(tries) / sizeof(*tries); i++)
+                items[count++] = (y2_item){try_labels[i], NULL};
+        }
+        int at = y2_menu(p, "Assistant", items, count, start);
+        if (at == Y2_MUST_END) break;
+        if (at == Y2_WENT_BACK) { start = 0; continue; }
+        start = at;
+        if (h.count) {
+            if (at == 0) { if (!ask_page(p, &h, NULL)) break; }
+            else if (at == 1) { if (!read_page(p, "Assistant", last_reply(&h))) break; }
+            else if (at == 2) {
+                char *text = transcript(&h);
+                bool on = text && read_page(p, "Conversation", text);
+                free(text);
+                if (!on) break;
+            } else {
+                int yes = y2_confirm(p, "New Chat", "Start again? The current conversation is forgotten.", "New Chat");
+                if (yes == Y2_MUST_END) break;
+                if (yes == 1) history_clear(&h);
+            }
+        } else if (at == 0) {
+            if (!ask_page(p, &h, NULL)) break;
+        } else {
+            if (!ask_page(p, &h, tries[at - 1])) break;
+        }
+    }
+    history_clear(&h);
+    y2_close(p);
+    return 0;
+}

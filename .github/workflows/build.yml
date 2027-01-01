@@ -1,0 +1,36 @@
+name: Build Reborn AI (armv7)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM cross compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf
+
+      - name: Build reborn-ai (armv7)
+        run: |
+          mkdir -p dist/reborn-ai
+          arm-linux-gnueabihf-gcc -Os -std=gnu11 -Wall -Wextra -Werror \
+            -Isdk/c -ffunction-sections -fdata-sections \
+            main.c gemini.c \
+            sdk/c/y2player.c sdk/c/y2draw.c sdk/c/y2font.c sdk/c/y2json.c \
+            sdk/c/y2music.c sdk/c/y2picture.c sdk/c/y2system.c sdk/c/y2ui.c \
+            -Wl,--gc-sections -lm -ldl \
+            -o dist/reborn-ai/reborn-ai
+          cp manifest.json icon.png dist/reborn-ai/
+          chmod +x dist/reborn-ai/reborn-ai
+          cd dist && zip -r reborn-ai-app.zip reborn-ai
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: reborn-ai-app
+          path: dist/reborn-ai-app.zip
