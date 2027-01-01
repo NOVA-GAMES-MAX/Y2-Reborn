@@ -116,6 +116,18 @@ static void history_clear(history *h) {
     h->count = 0;
 }
 
+/* Forget the last exchange (or the last turn if it has no pair). */
+static void undo_last(history *h) {
+    int pops = 1;
+    if (h->count >= 2 && !strcmp(h->at[h->count - 1].role, "model") &&
+        !strcmp(h->at[h->count - 2].role, "user"))
+        pops = 2;
+    while (pops-- > 0 && h->count > 0) {
+        free(h->at[h->count - 1].text);
+        h->count--;
+    }
+}
+
 static const char *last_reply(const history *h) {
     for (int i = h->count - 1; i >= 0; i--)
         if (!strcmp(h->at[i].role, "model")) return h->at[i].text;
@@ -222,13 +234,33 @@ static int menu_page(y2_program *p, const char *title, const y2_item *items, int
     }
 }
 
-/* A long text to read, scrolled by the wheel, in this app's look. */
-static int message_page(y2_program *p, const char *title, const char *text) {
+/* How many wrapped lines `text` makes at this width (the reading page's walk). */
+static int count_lines(y2_program *p, const char *text, int body_w) {
+    (void)p;
+    int count = 0;
+    for (const char *at = text; *at && count < 100000;) {
+        size_t length = font_text ? y2_font_fit(font_text, at, body_w)
+                                  : y2_text_fit(at, body_w, Y2_NORMAL);
+        if (!length) length = 1;
+        at += length;
+        if (*at == ' ' || *at == '\n') at++;
+        count++;
+    }
+    return count;
+}
+
+/* A long text to read, scrolled by the wheel, in this app's look.
+ * `at_bottom` opens on the last screenful (for the conversation). */
+static int message_page(y2_program *p, const char *title, const char *text, bool at_bottom) {
     enum { EDGE = 24, TOP = 74 };
     int width = y2_width(p), body_w = width - 2 * EDGE - 8;
     int line_h = font_text ? 26 : y2_line_height(Y2_NORMAL) + 2;
     int shown = (y2_height(p) - TOP - 36) / line_h, first = 0, count = 0;
     if (shown < 1) shown = 1;
+    if (at_bottom) {
+        count = count_lines(p, text, body_w);
+        first = count > shown ? count - shown : 0;
+    }
     for (bool draw = true;;) {
         if (draw) {
             y2_fill(p, 0, 0, width, y2_height(p), C_BG);
@@ -268,7 +300,7 @@ static bool send_prompt(y2_program *p, history *h, const char *prompt) {
     y2_working(p, "Thinking...", -1);
     char *reply = gemini_ask(p, h->at, h->count, prompt);
     if (!reply) {
-        return message_page(p, "Assistant", gemini_problem()) != Y2_MUST_END;
+        return message_page(p, "Assistant", gemini_problem(), false) != Y2_MUST_END;
     }
     /* Keep a bounded copy in the history; the page shows the full answer. */
     char *kept = copy_text(reply, strlen(reply) > MAX_REPLY ? MAX_REPLY : strlen(reply));
@@ -277,7 +309,7 @@ static bool send_prompt(y2_program *p, history *h, const char *prompt) {
         history_push(h, "model", kept);
         free(kept);
     }
-    int shown = message_page(p, "Assistant", reply);
+    int shown = message_page(p, "Assistant", reply, false);
     free(reply);
     return shown != Y2_MUST_END;
 }
@@ -2256,8 +2288,8 @@ static bool ask_page(y2_program *p, history *h, const char *prefill) {
     return send_prompt(p, h, text);
 }
 
-static bool read_page(y2_program *p, const char *title, const char *text) {
-    return message_page(p, title, text) != Y2_MUST_END;
+static bool read_page(y2_program *p, const char *title, const char *text, bool at_bottom) {
+    return message_page(p, title, text, at_bottom) != Y2_MUST_END;
 }
 
 int main(void) {
@@ -2288,7 +2320,7 @@ int main(void) {
     for (int start = 0;;) {
         char turns_note[24] = "";
         char preview[48] = "";
-        y2_item items[9];
+        y2_item items[10];
         int count = 0;
         items[count++] = (y2_item){"Message Assistant", NULL};
         if (h.count) {
@@ -2300,6 +2332,7 @@ int main(void) {
             items[count++] = (y2_item){"Give an example", NULL};
             items[count++] = (y2_item){"Continue", NULL};
             items[count++] = (y2_item){"Summarize", NULL};
+            items[count++] = (y2_item){"Undo last", NULL};
             items[count++] = (y2_item){"Read conversation", turns_note};
             items[count++] = (y2_item){"New Chat", NULL};
         } else {
@@ -2312,11 +2345,15 @@ int main(void) {
         start = at;
         if (h.count) {
             if (at == 0) { if (!ask_page(p, &h, NULL)) break; }
-            else if (at == 1) { if (!read_page(p, "Assistant", last_reply(&h))) break; }
+            else if (at == 1) { if (!read_page(p, "Assistant", last_reply(&h), false)) break; }
             else if (at >= 2 && at <= 5) { if (!send_prompt(p, &h, followups[at - 2])) break; }
             else if (at == 6) {
+                int yes = y2_confirm(p, "Undo last", "Remove the last question and answer?", "Undo");
+                if (yes == Y2_MUST_END) break;
+                if (yes == 1) undo_last(&h);
+            } else if (at == 7) {
                 char *text = transcript(&h);
-                bool on = text && read_page(p, "Conversation", text);
+                bool on = text && read_page(p, "Conversation", text, true);
                 free(text);
                 if (!on) break;
             } else {
