@@ -160,11 +160,14 @@ static bool starts_with_ci(const char *word, const char *prefix, size_t length) 
 /* Word predictions for the fragment being typed. Returns their count. */
 static int predict(const char *text, const char *found[3]) {
     size_t length = strlen(text);
-    if (length == 0 || text[length - 1] == ' ' || text[length - 1] == '\n') return 0;
     const char *word = text + length;
     while (word > text && word[-1] != ' ' && word[-1] != '\n') word--;
     size_t wanted = (size_t)(text + length - word);
-    if (wanted < 2) return 0;
+    if (wanted == 0) {
+        static const char *const starters[] = {"what", "explain", "write"};
+        for (int i = 0; i < 3; i++) found[i] = starters[i];
+        return 3;
+    }
     int count = 0;
     for (size_t i = 0; i < sizeof(WORDS) / sizeof(*WORDS) && count < 3; i++)
         if (strlen(WORDS[i]) > wanted && starts_with_ci(WORDS[i], word, wanted)) found[count++] = WORDS[i];
@@ -182,49 +185,61 @@ static bool sentence_start(const char *text) {
 
 static int chat_keyboard(y2_program *p, const char *title, char *text, size_t size) {
     enum { EDGE = 24, TOP = 62, ACROSS = 11 };
+    static const char *const layer_names[] = {"ABC", "#:)", "abc"};
     int at = 0, layer = 0, picked = 0;
-    bool auto_shift = false, in_words = false;
+    bool auto_shift = false;
     for (bool draw = true;;) {
         const char *options[3];
         int options_count = predict(text, options);
         if (picked >= options_count) picked = 0;
-        if (in_words && !options_count) in_words = false;
+        const char *keys0 = layer == 0 ? KB_LOWER : layer == 1 ? KB_UPPER : NULL;
+        int key_count = keys0 ? (int)strlen(keys0) : KB_EXTRA_COUNT;
+        int total = key_count + 2 + options_count; /* keys, layer switch, space bar, predictions */
+        if (at >= total) at = 0;
+        bool in_words = at >= key_count + 2;
         if (draw) {
             int width = y2_width(p), cell = (width - 2 * EDGE) / ACROSS;
-            y2_fill(p, 0, 0, width, y2_height(p), 0x101418);
-            y2_text(p, EDGE, 16, title, 0xffffff);
+            y2_fill(p, 0, 0, width, y2_height(p), y2_style.background);
+            y2_text(p, EDGE, 16, title, y2_style.text);
             y2_fill(p, EDGE - 8, TOP - 4, width - 2 * EDGE + 16, 40, 0x232a31);
             const char *end = text; /* its last part, where the writing goes on */
             while (y2_text_width(end, Y2_NORMAL) > width - 2 * EDGE - 8) do end++; while ((*end & 0xC0) == 0x80);
-            int x = y2_text(p, EDGE, TOP, end, 0xffffff);
-            y2_fill(p, x + 1, TOP + 2, 2, y2_line_height(Y2_NORMAL) - 4, 0x4fd1c5);
+            int x = y2_text(p, EDGE, TOP, end, y2_style.text);
+            y2_fill(p, x + 1, TOP + 2, 2, y2_line_height(Y2_NORMAL) - 4, y2_style.accent);
             int px = EDGE;
             for (int i = 0; i < options_count; i++) {
                 int word_w = y2_text_width(options[i], Y2_SMALL);
                 if (px + word_w > width - EDGE) break;
-                bool on = in_words && i == picked;
-                if (on) y2_fill(p, px - 4, TOP + 42, word_w + 8, y2_line_height(Y2_SMALL) + 4, 0x4fd1c5);
-                y2_text_sized(p, px, TOP + 44, options[i], on ? 0x101418 : i == picked ? 0x4fd1c5 : 0x8a949e, Y2_SMALL);
+                bool on = in_words && i == at - (key_count + 2);
+                if (on) y2_fill(p, px - 4, TOP + 42, word_w + 8, y2_line_height(Y2_SMALL) + 4, y2_style.accent);
+                y2_text_sized(p, px, TOP + 44, options[i],
+                              on ? y2_style.on_accent : i == picked ? y2_style.accent : y2_style.dim, Y2_SMALL);
                 px += word_w + 16;
             }
-            const char *keys = layer == 0 ? KB_LOWER : layer == 1 ? KB_UPPER : NULL;
-            int count = keys ? (int)strlen(keys) : KB_EXTRA_COUNT;
-            int top = TOP + 76, tall = 40;
-            for (int i = 0; i < count; i++) {
+            int top = TOP + 68, tall = 38;
+            for (int i = 0; i < key_count; i++) {
                 char single[8];
                 const char *label;
-                if (keys) {
-                    if (keys[i] == ' ') label = "\xe2\x90\xa3";
-                    else { single[0] = keys[i]; single[1] = 0; label = single; }
+                if (keys0) {
+                    if (keys0[i] == ' ') label = "\xe2\x90\xa3";
+                    else { single[0] = keys0[i]; single[1] = 0; label = single; }
                 } else label = KB_EXTRA[i];
                 int kx = EDGE + i % ACROSS * cell, ky = top + i / ACROSS * tall;
-                if (i == at && !in_words) y2_fill(p, kx, ky, cell - 2, tall - 4, 0x4fd1c5);
+                if (i == at) y2_fill(p, kx, ky, cell - 2, tall - 4, y2_style.accent);
                 y2_text(p, kx + (cell - 2 - y2_text_width(label, Y2_NORMAL)) / 2, ky + 5, label,
-                        i == at && !in_words ? 0x101418 : 0xffffff);
+                        i == at ? y2_style.on_accent : y2_style.text);
             }
-            if (options_count)
-                y2_text_sized(p, EDGE, y2_height(p) - 52, "Scroll past the keys to pick a word", 0x8a949e, Y2_SMALL);
-            y2_text_sized(p, EDGE, y2_height(p) - 30, "Play: done    Previous: delete    Next: ABC !? :)", 0x8a949e, Y2_SMALL);
+            int bar_y = top + 4 * tall + 4, switch_w = 100, space_w = width - 2 * EDGE - switch_w - 8;
+            if (at == key_count + 1) y2_fill(p, EDGE, bar_y, space_w, 34, y2_style.accent);
+            else y2_fill(p, EDGE, bar_y, space_w, 34, 0x232a31);
+            y2_text(p, EDGE + (space_w - y2_text_width("space", Y2_NORMAL)) / 2, bar_y + 6, "space",
+                    at == key_count + 1 ? y2_style.on_accent : y2_style.text);
+            int switch_x = EDGE + space_w + 8;
+            if (at == key_count) y2_fill(p, switch_x, bar_y, switch_w, 34, y2_style.accent);
+            else y2_fill(p, switch_x, bar_y, switch_w, 34, 0x232a31);
+            y2_text(p, switch_x + (switch_w - y2_text_width(layer_names[layer], Y2_NORMAL)) / 2, bar_y + 6,
+                    layer_names[layer], at == key_count ? y2_style.on_accent : y2_style.text);
+            y2_text_sized(p, EDGE, y2_height(p) - 30, "Play: done    Previous: delete    Next: space    Vol: word", y2_style.dim, Y2_SMALL);
             y2_present(p);
         }
         y2_event e = y2_wait(p, -1);
@@ -233,40 +248,57 @@ static int chat_keyboard(y2_program *p, const char *title, char *text, size_t si
         if (e.kind == Y2_MENU || (e.kind == Y2_RELEASED && e.button == Y2_BACK)) return Y2_WENT_BACK;
         if (e.kind != Y2_PRESSED) continue;
         draw = true;
-        const char *keys = layer == 0 ? KB_LOWER : layer == 1 ? KB_UPPER : NULL;
-        int count = keys ? (int)strlen(keys) : KB_EXTRA_COUNT;
         size_t length = strlen(text);
-        if (e.button == Y2_WHEEL_ON) {
-            if (in_words) {
-                if (++picked >= options_count) { picked = 0; in_words = false; }
-            } else if (++at >= count) {
-                at = count - 1;
-                if (options_count) { in_words = true; picked = 0; at = count - 1; }
-                else at = 0;
+        if (e.button == Y2_WHEEL_ON) at = (at + 1) % total;
+        else if (e.button == Y2_WHEEL_BACK) at = (at + total - 1) % total;
+        else if (e.button == Y2_NEXT) { /* forward means space */
+            if (length && text[length - 1] != ' ' && length + 1 < size) {
+                text[length++] = ' ';
+                text[length] = 0;
+                if (sentence_start(text) && layer == 0) { layer = 1; auto_shift = true; }
+                picked = 0;
             }
-        } else if (e.button == Y2_WHEEL_BACK) {
-            if (in_words) {
-                if (--picked < 0) { in_words = false; picked = 0; }
-            } else if (--at < 0) {
-                at = count - 1;
-                if (options_count) { in_words = true; picked = options_count - 1; }
-            }
-        } else if (e.button == Y2_NEXT) { layer = (layer + 1) % 3; at = 0; in_words = false; auto_shift = false; }
-        else if (e.button == Y2_PLAY) return 0;
-        else if (e.button == Y2_SELECT && in_words) {
+        } else if (e.button == Y2_PLAY) return 0;
+        else if (e.button == Y2_VOLUME_DOWN && options_count) {
+            picked = (picked + 1) % options_count;
+            at = key_count + 2 + picked;
+        } else if (e.button == Y2_VOLUME_UP && options_count) {
             const char *word = text + length;
             while (word > text && word[-1] != ' ' && word[-1] != '\n') word--;
             size_t room = size - 1 - (size_t)(word - text);
             if (strlen(options[picked]) + 2 <= room) {
                 strcpy(text + (word - text), options[picked]);
                 strcat(text, " ");
+                if (sentence_start(text) && layer == 0) { layer = 1; auto_shift = true; }
             }
-            in_words = false;
+            at = 0;
             picked = 0;
+        }
+        else if (e.button == Y2_SELECT && at >= key_count + 2) {
+            const char *word = text + length;
+            while (word > text && word[-1] != ' ' && word[-1] != '\n') word--;
+            size_t room = size - 1 - (size_t)(word - text);
+            if (strlen(options[at - (key_count + 2)]) + 2 <= room) {
+                strcpy(text + (word - text), options[at - (key_count + 2)]);
+                strcat(text, " ");
+                if (sentence_start(text) && layer == 0) { layer = 1; auto_shift = true; }
+            }
+            at = 0;
+            picked = 0;
+        } else if (e.button == Y2_SELECT && at == key_count) { /* the layer switch */
+            layer = (layer + 1) % 3;
+            auto_shift = false;
+            at = 0;
+        } else if (e.button == Y2_SELECT && at == key_count + 1) { /* the space bar */
+            if (length && text[length - 1] != ' ' && length + 1 < size) {
+                text[length++] = ' ';
+                text[length] = 0;
+                if (sentence_start(text) && layer == 0) { layer = 1; auto_shift = true; }
+            }
         } else if (e.button == Y2_SELECT) {
             const char *key;
             char single[2] = {0, 0};
-            if (keys) { single[0] = keys[at]; key = single; }
+            if (keys0) { single[0] = keys0[at]; key = single; }
             else key = KB_EXTRA[at];
             size_t keylen = strlen(key);
             if (length + keylen < size) {
@@ -279,13 +311,13 @@ static int chat_keyboard(y2_program *p, const char *title, char *text, size_t si
                     layer = 1;
                     auto_shift = true;
                 }
+                picked = 0;
             }
         } else if (e.button == Y2_PREVIOUS && length) {
-            in_words = false;
             while (length > 1 && (text[length - 1] & 0xC0) == 0x80) length--;
             text[length - 1] = 0;
+            picked = 0;
         }
-        if (at >= count) at = 0;
     }
 }
 
