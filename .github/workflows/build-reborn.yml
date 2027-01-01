@@ -110,8 +110,9 @@ jobs:
           membrane="$(find target/armv7-unknown-linux-gnueabihf/release/build -name libreborn_media.so | head -n 1)"
           if [ -n "$membrane" ]; then cp "$membrane" dist/reborn-ai/libreborn_media.so; fi
           chmod +x dist/reborn-ai/reborn
+          cp icon.png dist/reborn-ai/icon.png
           cat > dist/reborn-ai/manifest.json <<'JSON'
-          { "schema": 1, "id": "reborn-ai", "name": "Reborn AI", "version": "1", "api": 1, "role": "home", "exec": "reborn" }
+          { "schema": 1, "id": "reborn-ai", "name": "Reborn AI", "version": "1", "api": 1, "role": "app", "exec": "reborn" }
           JSON
           cd dist && zip -r reborn-ai-app.zip reborn-ai
 

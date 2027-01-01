@@ -142,7 +142,10 @@ impl Client {
             .filter(|t| !t.text.trim().is_empty())
             .map(|t| {
                 let role = if t.role == "model" { "model" } else { "user" };
-                json!({"role": role, "parts": [{"text": t.text}]})
+                // Cap each history turn so long replies do not crowd out the
+                // conversation context on later questions.
+                let text: String = t.text.chars().take(4000).collect();
+                json!({"role": role, "parts": [{"text": text}]})
             })
             .collect();
         if contents.is_empty() {
@@ -152,7 +155,7 @@ impl Client {
             "contents": contents,
             "generationConfig": {
                 "temperature": 0.7,
-                "maxOutputTokens": 2048
+                "maxOutputTokens": 65536
             }
         });
         let body_bytes = serde_json::to_vec(&body).map_err(|_| Error::BadReply)?;

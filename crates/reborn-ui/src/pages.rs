@@ -424,15 +424,14 @@ fn settings(ui: &Ui, m: &AppModel, tracks: &[Track]) -> Page {
     ])
 }
 
-/// Wrap one chat turn into display lines that fit the row width, so a long
-/// reply is read in full (the list scrolls) instead of being cut off.
-/// Paragraph breaks are kept; blank lines are dropped.
-fn chat_lines(role: &str, text: &str) -> Vec<String> {
+/// Wrap chat text into display lines that fit the row width (with room for
+/// the two-space indent the chat page adds), so a long reply is read in
+/// full (the list scrolls) instead of being cut off. Paragraph breaks are
+/// kept; blank lines are dropped.
+fn chat_lines(text: &str) -> Vec<String> {
     use crate::text::{width, Face};
-    let max = 400.0f32;
-    let prefix = format!("{role}: ");
-    let first_limit = max - width(Face::R15, &prefix);
-    let fits = |s: &str, limit: f32| width(Face::R15, s) <= limit;
+    let max = 384.0f32;
+    let fits = |s: &str| width(Face::R15, s) <= max;
     let mut lines: Vec<String> = Vec::new();
     for paragraph in text.lines() {
         let paragraph = paragraph.trim();
@@ -443,34 +442,24 @@ fn chat_lines(role: &str, text: &str) -> Vec<String> {
         for word in paragraph.split_whitespace() {
             let mut rest = word.to_string();
             loop {
-                let limit = if lines.is_empty() && current.is_empty() {
-                    first_limit
-                } else {
-                    max
-                };
                 let candidate = if current.is_empty() {
                     rest.clone()
                 } else {
                     format!("{current} {rest}")
                 };
-                if fits(&candidate, limit) {
+                if fits(&candidate) {
                     current = candidate;
                     break;
                 }
                 if !current.is_empty() {
-                    let done = std::mem::take(&mut current);
-                    lines.push(if lines.is_empty() {
-                        format!("{prefix}{done}")
-                    } else {
-                        done
-                    });
+                    lines.push(std::mem::take(&mut current));
                     continue;
                 }
                 // One word longer than the row: split it by characters.
                 let mut part = String::new();
                 for ch in rest.chars() {
                     let cand = format!("{part}{ch}");
-                    if fits(&cand, limit) {
+                    if fits(&cand) {
                         part = cand;
                     } else {
                         break;
@@ -480,11 +469,7 @@ fn chat_lines(role: &str, text: &str) -> Vec<String> {
                     part = rest.chars().take(1).collect();
                 }
                 let used = part.chars().count();
-                lines.push(if lines.is_empty() {
-                    format!("{prefix}{part}")
-                } else {
-                    part
-                });
+                lines.push(part);
                 rest = rest.chars().skip(used).collect();
                 if rest.is_empty() {
                     break;
@@ -492,15 +477,8 @@ fn chat_lines(role: &str, text: &str) -> Vec<String> {
             }
         }
         if !current.is_empty() {
-            lines.push(if lines.is_empty() {
-                format!("{prefix}{current}")
-            } else {
-                current
-            });
+            lines.push(current);
         }
-    }
-    if lines.is_empty() {
-        lines.push(prefix.trim_end().to_string());
     }
     lines
 }
@@ -538,24 +516,40 @@ fn assistant_settings(ui: &Ui, _m: &AppModel) -> Page {
 
 fn assistant_chat(ui: &Ui, _m: &AppModel) -> Page {
     let a = &ui.assistant;
+    // Chat-style page: the ask row first (Select opens the keyboard), then
+    // the conversation as message blocks — a "You"/"Assistant" header row
+    // followed by the wrapped, indented text. No hero taking up the screen.
     let mut rows: Vec<Item> = vec![row(
         if a.busy {
             "Thinking..."
         } else {
-            "Ask a Question"
+            "Message Assistant"
         },
         "assistant_ask",
         "",
     )
     .with_kind(RowKind::Chevron)];
-    if !a.messages.is_empty() && !a.busy {
-        rows.push(row("New Chat", "assistant_clear_chat", ""));
-    }
     if !a.has_key {
         rows.push(row("Set API Key", "assistant_set_key", "Required").with_kind(RowKind::Chevron));
     }
-    if a.messages.is_empty() && !a.busy {
-        rows.push(Item::new("No messages yet.", "assistant_noop"));
+    if !a.messages.is_empty() && !a.busy {
+        rows.push(row("New Chat", "assistant_clear_chat", ""));
+    }
+    if let Some(err) = &a.error {
+        for line in chat_lines(&format!("Couldn't get an answer: {err}"))
+            .into_iter()
+            .take(6)
+        {
+            rows.push(Item::new(line, "assistant_noop"));
+        }
+    }
+    if a.busy {
+        rows.push(Item::new("Assistant is thinking...", "assistant_noop"));
+    }
+    if a.messages.is_empty() && !a.busy && a.error.is_none() {
+        for line in chat_lines("Ask anything. I remember the last 10 turns.") {
+            rows.push(Item::new(line, "assistant_noop"));
+        }
     }
     for (role, text) in a
         .messages
@@ -566,20 +560,12 @@ fn assistant_chat(ui: &Ui, _m: &AppModel) -> Page {
         .into_iter()
         .rev()
     {
-        for line in chat_lines(role, text).into_iter().take(80) {
-            rows.push(Item::new(line, "assistant_noop"));
+        rows.push(Item::new(role.clone(), "assistant_noop"));
+        for line in chat_lines(text).into_iter().take(400) {
+            rows.push(Item::new(format!("  {line}"), "assistant_noop"));
         }
     }
-    let status = if let Some(err) = &a.error {
-        format!("Couldn't get an answer: {err}")
-    } else if a.busy {
-        "Thinking...".to_owned()
-    } else if a.messages.is_empty() {
-        "Ask anything. The assistant remembers the last 10 turns.".to_owned()
-    } else {
-        "Last 10 turns. Turn the wheel to read.".to_owned()
-    };
-    Page::hero("Assistant", status).with_rows(rows)
+    Page::rows(rows)
 }
 
 /// Settings > Last.fm: sign-in (a QR code while it runs), the account's
