@@ -1,4 +1,4 @@
-name: Build Reborn AI (armv7)
+name: Build Tools (armv7)
 
 on:
   workflow_dispatch:
@@ -15,24 +15,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-arm-linux-gnueabihf
 
-      - name: Build reborn-ai (armv7)
+      - name: Build tools (armv7)
         run: |
-          mkdir -p dist/reborn-ai
+          mkdir -p dist/tools/assets
           arm-linux-gnueabihf-gcc -Os -std=gnu11 -Wall -Wextra -Werror \
             -Isdk/c -ffunction-sections -fdata-sections \
-            main.c gemini.c \
+            tools.c \
             sdk/c/y2player.c sdk/c/y2draw.c sdk/c/y2font.c sdk/c/y2json.c \
             sdk/c/y2music.c sdk/c/y2picture.c sdk/c/y2system.c sdk/c/y2ui.c \
             -Wl,--gc-sections -lm -ldl \
-            -o dist/reborn-ai/reborn-ai
-          cp manifest.json icon.png dist/reborn-ai/
-          mkdir -p dist/reborn-ai/assets
-          cp assets/font.ttf assets/font-bold.ttf assets/FONT-LICENSE.txt dist/reborn-ai/assets/
-          chmod +x dist/reborn-ai/reborn-ai
-          cd dist && zip -r reborn-ai-app.zip reborn-ai
+            -o dist/tools/tools
+          cp manifest.json icon.png dist/tools/
+          cp assets/font.ttf assets/font-bold.ttf assets/FONT-LICENSE.txt dist/tools/assets/
+          chmod +x dist/tools/tools
+          cd dist && zip -r tools-app.zip tools
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: reborn-ai-app
-          path: dist/reborn-ai-app.zip
+          name: tools-app
+          path: dist/tools-app.zip

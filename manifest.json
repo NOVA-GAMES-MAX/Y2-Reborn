@@ -1,11 +1,11 @@
 {
   "schema": 1,
-  "id": "reborn-ai",
-  "name": "Reborn AI",
+  "id": "tools",
+  "name": "Tools",
   "version": "1",
   "api": 2,
   "role": "app",
-  "exec": "reborn-ai",
-  "description": "Chat with Gemini (gemini-3.5-flash-lite) using the wheel and buttons. Remembers the last 10 turns.",
-  "permissions": ["network"]
+  "exec": "tools",
+  "description": "Stopwatch, alarm and calendar for every day.",
+  "permissions": ["vibration"]
 }
