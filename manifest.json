@@ -6,6 +6,6 @@
   "api": 2,
   "role": "app",
   "exec": "tools",
-  "description": "Stopwatch, alarm and calendar for every day.",
-  "permissions": ["vibration"]
+  "description": "Stopwatch, multiple alarms, calendar with .ics events, and world clock.",
+  "permissions": ["vibration", "files"]
 }
